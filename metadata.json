@@ -1,0 +1,6 @@
+{
+  "name": "JyotishEphemeris",
+  "description": "Swiss Ephemeris FastAPI microservice workbench, sidereal chart inspector, Vimshottari dasha engine, and Gochar transit-factor explorer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

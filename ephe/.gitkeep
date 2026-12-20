@@ -1,0 +1,6 @@
+# Place Swiss Ephemeris .se1 data files in this directory:
+# - sepl_18.se1  (planets 1800-2399 CE)
+# - semo_18.se1  (Moon 1800-2399 CE)
+# - seas_18.se1  (asteroids, optional)
+# When both sepl_*.se1 and semo_*.se1 are present, JyotishEphemeris runs in "swieph" mode.
+# When missing, it cleanly falls back to "moseph" (Moshier analytical ephemeris).
