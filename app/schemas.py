@@ -8,7 +8,7 @@ import re
 from typing import Any, Literal, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -34,17 +34,35 @@ class HealthResponse(BaseModel):
     ephe_path: str
 
 
+class PlaceLookupResult(BaseModel):
+    name: str
+    admin1: Optional[str] = None
+    country: Optional[str] = None
+    country_code: Optional[str] = None
+    label: str
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    altitude: float = Field(default=0.0, ge=-500.0, le=10000.0)
+    timezone: str
+    source: str = "open-meteo"
+
+
+class PlaceSearchResponse(BaseModel):
+    query: str
+    results: list[PlaceLookupResult]
+
+
 class KundliRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str = Field(..., min_length=1, max_length=120, description="Chart subject name")
     date: str = Field(..., description="Local birth date in YYYY-MM-DD format")
     time: str = Field(..., description="Local birth time in HH:MM or HH:MM:SS (24-hour)")
-    place: str = Field(..., min_length=1, max_length=200, description="Place label")
-    latitude: float = Field(..., ge=-90.0, le=90.0, description="Geographic latitude in degrees")
-    longitude: float = Field(..., ge=-180.0, le=180.0, description="Geographic longitude in degrees")
-    altitude: float = Field(default=0.0, ge=-500.0, le=10000.0, description="Elevation in meters")
-    timezone: str = Field(..., min_length=1, max_length=64, description="IANA timezone identifier")
+    place: str = Field(..., min_length=1, max_length=200, description="Place label (used for auto-geocoding if coordinates are omitted)")
+    latitude: Optional[float] = Field(default=None, ge=-90.0, le=90.0, description="Geographic latitude in degrees; auto-resolved from place if omitted")
+    longitude: Optional[float] = Field(default=None, ge=-180.0, le=180.0, description="Geographic longitude in degrees; auto-resolved from place if omitted")
+    altitude: Optional[float] = Field(default=None, ge=-500.0, le=10000.0, description="Elevation in meters; auto-resolved from place when geocoding or defaults to 0")
+    timezone: Optional[str] = Field(default=None, min_length=1, max_length=64, description="IANA timezone identifier; auto-resolved from place if omitted")
     ayanamsa: AyanamsaMode = Field(default=AyanamsaMode.lahiri)
     transit_at_utc: Optional[str] = Field(
         default=None,
@@ -70,12 +88,20 @@ class KundliRequest(BaseModel):
 
     @field_validator("timezone")
     @classmethod
-    def validate_timezone(cls, value: str) -> str:
+    def validate_timezone(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or value == "":
+            return None
         try:
             ZoneInfo(value)
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError(f"Unknown IANA timezone: {value}") from exc
         return value
+
+    @model_validator(mode="after")
+    def validate_coordinate_pair(self) -> "KundliRequest":
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Provide both latitude and longitude together, or omit both to auto-resolve from place.")
+        return self
 
     @field_validator("transit_at_utc")
     @classmethod
@@ -234,6 +260,7 @@ class MetaInfo(BaseModel):
     ephe_path: str
     house_system: str = "whole_sign"
     node_mode: str = "TRUE_NODE"
+    resolved_from_place: bool = False
 
 
 class KundliResponse(BaseModel):

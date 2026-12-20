@@ -29,7 +29,8 @@ from app.ephemeris import (
     swe,
     whole_sign_house,
 )
-from app.schemas import AyanamsaMode, HouseInfo, LagnaInfo, PlanetPosition
+from app.geocoding import parse_open_meteo_results
+from app.schemas import AyanamsaMode, HouseInfo, KundliRequest, LagnaInfo, PlanetPosition
 from app.transits import analyze_transits, score_transit_factors
 
 HAS_FASTAPI = True
@@ -335,3 +336,62 @@ def test_kundli_rejects_invalid_timezone() -> None:
         },
     )
     assert resp.status_code == 422
+
+
+def test_parse_open_meteo_results_filters_invalid_rows() -> None:
+    payload = {
+        "results": [
+            {
+                "name": "Varanasi",
+                "admin1": "Uttar Pradesh",
+                "country": "India",
+                "country_code": "IN",
+                "latitude": 25.31668,
+                "longitude": 83.01041,
+                "elevation": 86.0,
+                "timezone": "Asia/Kolkata",
+            },
+            {
+                "name": "Invalid Coords",
+                "latitude": 200.0,
+                "longitude": 10.0,
+                "timezone": "Asia/Kolkata",
+            },
+            {
+                "name": "Invalid TZ",
+                "latitude": 20.0,
+                "longitude": 70.0,
+                "timezone": "Mars/Olympus_Mons",
+            },
+        ]
+    }
+    parsed = parse_open_meteo_results(payload)
+    assert len(parsed) == 1
+    assert parsed[0].label == "Varanasi, Uttar Pradesh, India"
+    assert math.isclose(parsed[0].latitude, 25.31668, abs_tol=1e-5)
+    assert math.isclose(parsed[0].longitude, 83.01041, abs_tol=1e-5)
+    assert math.isclose(parsed[0].altitude, 86.0, abs_tol=0.1)
+    assert parsed[0].timezone == "Asia/Kolkata"
+
+
+def test_kundli_request_accepts_place_only_and_rejects_half_coords() -> None:
+    req = KundliRequest(
+        name="Auto Place",
+        date="1996-05-15",
+        time="08:30",
+        place="Varanasi, India",
+    )
+    assert req.latitude is None
+    assert req.longitude is None
+    assert req.altitude is None
+    assert req.timezone is None
+
+    with pytest.raises(ValueError):
+        KundliRequest(
+            name="Half Coords",
+            date="1996-05-15",
+            time="08:30",
+            place="Varanasi, India",
+            latitude=25.3167,
+        )
+

@@ -6,8 +6,9 @@ import {
   type KundliRequest,
   type KundliResponse,
 } from './lib/ephemerisEngine';
+import { searchPlaces, type PlaceResult } from './lib/geocoding';
 import { CHART_PRESETS } from './components/presets';
-import { ChartFormSidebar } from './components/ChartFormSidebar';
+import { ChartFormSidebar, type CoordMode } from './components/ChartFormSidebar';
 import { SiderealWheel } from './components/SiderealWheel';
 import { PlanetsDashaView } from './components/PlanetsDashaView';
 import { TransitsFactorsView } from './components/TransitsFactorsView';
@@ -30,6 +31,9 @@ export default function App() {
   const [draft, setDraft] = useState<KundliRequest>(initialPreset.request);
   const [committedReq, setCommittedReq] = useState<KundliRequest>(initialPreset.request);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const [coordMode, setCoordMode] = useState<CoordMode>('auto');
+  const [resolvedPlace, setResolvedPlace] = useState<PlaceResult | null>(null);
+  const [isResolvingSubmit, setIsResolvingSubmit] = useState(false);
   const [showTransitRing, setShowTransitRing] = useState(true);
   const [copiedKey, setCopiedKey] = useState(false);
 
@@ -44,11 +48,57 @@ export default function App() {
   const previewResponse = useMemo(() => computeKundliPreview(committedReq), [committedReq]);
   const response = liveResponse ?? previewResponse;
 
-  const handleCompute = (req: KundliRequest) => {
-    const errors = validateKundliRequest(req);
+  const handleCompute = async (req: KundliRequest) => {
+    let nextReq: KundliRequest = { ...req };
+
+    // In Auto mode, automatically resolve coordinates, altitude, and timezone when the place changed.
+    const needsAutoGeocode =
+      coordMode === 'auto' &&
+      req.place.trim() !== committedReq.place.trim() &&
+      resolvedPlace?.label !== req.place.trim();
+
+    if (needsAutoGeocode) {
+      if (req.place.trim().length < 2) {
+        setValidationErrors(['Enter a place name (at least 2 characters) or switch to Manual entry.']);
+        return;
+      }
+      setIsResolvingSubmit(true);
+      setValidationErrors([]);
+      try {
+        const matches = await searchPlaces(req.place.trim(), { count: 1 });
+        if (matches.length === 0) {
+          setValidationErrors([
+            `Could not find "${req.place.trim()}". Use Lookup or switch to Manual entry.`,
+          ]);
+          return;
+        }
+        const top = matches[0];
+        nextReq = {
+          ...req,
+          place: top.label,
+          latitude: top.latitude,
+          longitude: top.longitude,
+          altitude: top.altitude,
+          timezone: top.timezone,
+        };
+        setDraft(nextReq);
+        setResolvedPlace(top);
+      } catch (err) {
+        setValidationErrors([
+          err instanceof Error
+            ? `Place lookup failed (${err.message}). Switch to Manual entry to continue.`
+            : 'Place lookup failed. Switch to Manual entry to continue.',
+        ]);
+        return;
+      } finally {
+        setIsResolvingSubmit(false);
+      }
+    }
+
+    const errors = validateKundliRequest(nextReq);
     setValidationErrors(errors);
     if (errors.length > 0) return;
-    setCommittedReq({ ...req });
+    setCommittedReq(nextReq);
     setLiveResponse(null);
     setLiveKundliError(null);
   };
@@ -58,6 +108,7 @@ export default function App() {
     if (!found) return;
     setActivePresetId(found.id);
     setDraft({ ...found.request });
+    setResolvedPlace(null);
     setValidationErrors([]);
     setCommittedReq({ ...found.request });
     setLiveResponse(null);
@@ -207,8 +258,15 @@ export default function App() {
         {activeTab !== 'code' && (
           <ChartFormSidebar
             draft={draft}
+            coordMode={coordMode}
+            onCoordModeChange={setCoordMode}
+            resolvedPlaceLabel={resolvedPlace?.label ?? null}
+            onResolvedPlaceChange={setResolvedPlace}
             onChange={handleDraftChange}
-            onSubmit={handleCompute}
+            onSubmit={(req) => {
+              void handleCompute(req);
+            }}
+            isResolvingSubmit={isResolvingSubmit}
             validationErrors={validationErrors}
             activePresetId={activePresetId}
             onSelectPreset={handleSelectPreset}

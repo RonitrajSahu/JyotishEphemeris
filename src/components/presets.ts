@@ -2,6 +2,7 @@ import mainPy from '../../app/main.py?raw';
 import ephemerisPy from '../../app/ephemeris.py?raw';
 import dashaPy from '../../app/dasha.py?raw';
 import transitsPy from '../../app/transits.py?raw';
+import geocodingPy from '../../app/geocoding.py?raw';
 import schemasPy from '../../app/schemas.py?raw';
 import requirementsTxt from '../../requirements.txt?raw';
 import testsPy from '../../tests/test_kundli.py?raw';
@@ -123,6 +124,7 @@ export const SERVICE_FILES: ServiceFile[] = [
   { path: 'app/ephemeris.py', role: 'Thread-safe Swiss Ephemeris engine, SWE_LOCK, chart_key', language: 'python', content: ephemerisPy },
   { path: 'app/dasha.py', role: 'Vimshottari Mahadasha & Antardasha balance calculator', language: 'python', content: dashaPy },
   { path: 'app/transits.py', role: 'Gochar transits, Vedic Drishti, transit_factors scorer', language: 'python', content: transitsPy },
+  { path: 'app/geocoding.py', role: 'Open-Meteo lookup for lat, lon, elevation & timezone', language: 'python', content: geocodingPy },
   { path: 'app/schemas.py', role: 'Strict Pydantic v2 request/response contracts', language: 'python', content: schemasPy },
   { path: 'tests/test_kundli.py', role: 'Pytest fixtures for IST/DST, retrograde & Ketu opposition', language: 'python', content: testsPy },
   { path: 'requirements.txt', role: 'Python package dependencies (incl. tzdata)', language: 'text', content: requirementsTxt },
