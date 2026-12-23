@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from enum import Enum
 import re
-from typing import Any, Literal, Optional
+from typing import Literal, Optional, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -31,6 +31,7 @@ class EpheMode(str, Enum):
 class HealthResponse(BaseModel):
     ok: bool = True
     ephe_mode: EpheMode
+    ephe_version: str
     ephe_path: str
 
 
@@ -120,158 +121,101 @@ class KundliRequest(BaseModel):
         return parsed.isoformat().replace("+00:00", "Z")
 
 
-class TimeInfo(BaseModel):
-    local_iso: str
-    utc_iso: str
-    timezone: str
-    utc_offset: str
-    utc_offset_seconds: int
-    is_dst: bool
-    jd_ut: float
-    transit_at_utc: str
-    transit_jd_ut: float
-
-
 class AyanamsaInfo(BaseModel):
-    mode: AyanamsaMode
-    sid_mode_id: int
+    id: AyanamsaMode
+    label: str
     value_deg: float
-    value_dms: str
 
 
-class PlanetPosition(BaseModel):
+class NativeInfo(BaseModel):
     name: str
-    body_id: Optional[int]
-    lon: float
-    deg_in_rashi: float
-    deg_dms: str
-    rashi_index: int
-    rashi: str
-    rashi_sanskrit: str
-    nakshatra_index: int
-    nakshatra: str
-    pada: int
-    nakshatra_lord: str
-    house: int
-    speed: float
-    retrograde: bool
-    is_derived: bool = False
+    date: str
+    time: str
+    place: str
+    latitude: float
+    longitude: float
+    altitude: Union[int, float]
+    timezone: str
 
 
 class LagnaInfo(BaseModel):
-    lon: float
-    deg_in_rashi: float
-    deg_dms: str
+    longitude: float
     rashi_index: int
     rashi: str
-    rashi_sanskrit: str
-    nakshatra_index: int
     nakshatra: str
     pada: int
-    nakshatra_lord: str
-    house_system: str
-    cusps_deg: list[float]
+    degree_in_sign: float
+
+
+class PlanetPosition(BaseModel):
+    id: str
+    name: str
+    abbr: str
+    longitude: float
+    rashi_index: int
+    rashi: str
+    degree_in_sign: float
+    nakshatra: str
+    pada: int
+    house: int
+    retrograde: bool
+    speed_deg_per_day: float
 
 
 class HouseInfo(BaseModel):
     house: int
     rashi_index: int
     rashi: str
-    rashi_sanskrit: str
+    cusp_longitude: float
+
+
+class DashaPeriodWindow(BaseModel):
     lord: str
-    cusp_deg: float
-    planets: list[str]
+    start_date: str
+    end_date: str
 
 
-class AntardashaPeriod(BaseModel):
+class MahadashaTimelineItem(BaseModel):
     lord: str
-    start_utc: str
-    end_utc: str
-    duration_days: float
-    is_active: bool
-
-
-class MahadashaPeriod(BaseModel):
-    lord: str
-    start_utc: str
-    end_utc: str
+    start_date: str
+    end_date: str
     duration_years: float
-    is_active: bool
-    antardashas: list[AntardashaPeriod]
+    is_current: bool
 
 
 class DashaInfo(BaseModel):
-    system: Literal["vimshottari"] = "vimshottari"
-    moon_nakshatra: str
+    system: Literal["Vimshottari"] = "Vimshottari"
     moon_nakshatra_lord: str
-    balance_fraction: float
-    balance_years_at_birth: float
-    active_mahadasha: Optional[str]
-    active_antardasha: Optional[str]
-    timeline: list[MahadashaPeriod]
+    current_mahadasha: Optional[DashaPeriodWindow]
+    current_antardasha: Optional[DashaPeriodWindow]
+    mahadasha_timeline: list[MahadashaTimelineItem]
 
 
-class AspectHit(BaseModel):
-    target: str
-    aspect_type: str
-    natal_lon: float
-    transit_lon: float
-    orb_deg: float
-    exactness_score: float
-
-
-class TransitPlanet(BaseModel):
-    name: str
-    lon: float
-    deg_in_rashi: float
-    deg_dms: str
-    rashi_index: int
+class TransitNote(BaseModel):
+    planet: str
     rashi: str
-    nakshatra: str
-    pada: int
-    speed: float
-    retrograde: bool
     house_from_lagna: int
     house_from_moon: int
-    aspects: list[AspectHit]
-
-
-class TransitFactor(BaseModel):
-    id: str
-    signal_type: Literal["supportive", "conflicting", "activation", "neutral"]
-    category: Literal[
-        "lordship_match",
-        "double_transit",
-        "aspect_link",
-        "retrograde_pressure",
-        "nodal_axis",
-        "house_occupancy",
-    ]
-    planet: str
-    target: str
-    score: float
+    retrograde: bool
     summary: str
-    details: dict[str, Any]
 
 
-class MetaInfo(BaseModel):
-    service: str = "JyotishEphemeris"
-    ephe_mode: EpheMode
-    ephe_path: str
-    house_system: str = "whole_sign"
-    node_mode: str = "TRUE_NODE"
-    resolved_from_place: bool = False
+class TransitsInfo(BaseModel):
+    as_of_date: str
+    notes: list[TransitNote]
 
 
 class KundliResponse(BaseModel):
+    ephe_mode: Literal["remote", "local"] = "remote"
+    ephe_version: str
     chart_key: str
-    input: KundliRequest
-    meta: MetaInfo
-    time: TimeInfo
+    calculated_at: str
+    utc_datetime: str
+    julian_day_ut: float
     ayanamsa: AyanamsaInfo
+    native: NativeInfo
     lagna: LagnaInfo
-    houses: list[HouseInfo]
     planets: list[PlanetPosition]
+    houses: list[HouseInfo]
     dasha: DashaInfo
-    transits: list[TransitPlanet]
-    transit_factors: list[TransitFactor]
+    transits: TransitsInfo

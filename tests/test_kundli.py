@@ -2,12 +2,13 @@
 
 Covers:
 - Historical IST conversion (both modern +05:30 and wartime +06:30 in 1943)
-- Historical DST conversion (America/New_York EDT vs EST)
+- Historical DST conversion (America/New_York EDT vs EST and Europe/London BST vs GMT)
 - Ketu opposition invariant ((Rahu + 180°) % 360 == Ketu)
-- Retrograde flag accuracy (retrograde == speed < 0)
-- Deterministic chart_key SHA-256 hashing across ayanamsas & altitudes
+- Retrograde flag accuracy (retrograde == speed_deg_per_day < 0)
+- Deterministic readable chart_key formatting and sensitivity
 - Vimshottari Mahadasha/Antardasha timeline integrity
-- Transit-over-Dasha double transit & conflicting signal scoring
+- Gochar transit notes contract ({ as_of_date, notes[] })
+- Open-Meteo geocoding result filtering & KundliRequest coordinate validation
 - FastAPI endpoint contracts (/health, /v1/charts/kundli) when deps are installed
 """
 
@@ -20,7 +21,6 @@ import pytest
 from app.dasha import TOTAL_VIMSHOTTARI_YEARS, compute_vimshottari_dasha
 from app.ephemeris import (
     compute_chart_key,
-    datetime_to_jd_ut,
     format_dms,
     local_to_utc,
     lon_to_nakshatra,
@@ -30,8 +30,8 @@ from app.ephemeris import (
     whole_sign_house,
 )
 from app.geocoding import parse_open_meteo_results
-from app.schemas import AyanamsaMode, HouseInfo, KundliRequest, LagnaInfo, PlanetPosition
-from app.transits import analyze_transits, score_transit_factors
+from app.schemas import KundliRequest, LagnaInfo, PlanetPosition
+from app.transits import analyze_transits
 
 HAS_FASTAPI = True
 try:
@@ -105,17 +105,15 @@ def test_ketu_exact_opposition_and_dms() -> None:
     assert format_dms(deg_in_r) == format_dms(deg_in_k)
 
 
-def test_chart_key_determinism_and_sensitivity() -> None:
-    jd = datetime_to_jd_ut(datetime(1990, 5, 15, 6, 30, tzinfo=timezone.utc))
-    k1 = compute_chart_key(jd, 28.6139, 77.2090, 216.0, "lahiri", "whole_sign", "moseph")
-    k2 = compute_chart_key(jd, 28.6139, 77.2090, 216.0, "lahiri", "whole_sign", "moseph")
-    k_kp = compute_chart_key(jd, 28.6139, 77.2090, 216.0, "kp", "whole_sign", "moseph")
-    k_alt = compute_chart_key(jd, 28.6139, 77.2090, 500.0, "lahiri", "whole_sign", "moseph")
-    k_mode = compute_chart_key(jd, 28.6139, 77.2090, 216.0, "lahiri", "whole_sign", "swieph")
+def test_chart_key_format_determinism_and_sensitivity() -> None:
+    k1 = compute_chart_key("1994-08-15", "09:42", 28.6139, 77.2090, 216.0, "Asia/Kolkata", "lahiri")
+    k2 = compute_chart_key("1994-08-15", "09:42:00", 28.6139, 77.2090, 216.0, "Asia/Kolkata", "lahiri")
+    k_kp = compute_chart_key("1994-08-15", "09:42", 28.6139, 77.2090, 216.0, "Asia/Kolkata", "kp")
+    k_alt = compute_chart_key("1994-08-15", "09:42", 28.6139, 77.2090, 500.0, "Asia/Kolkata", "lahiri")
 
-    assert len(k1) == 64
+    assert k1 == "kundli_1994-08-15_0942_28.6139_77.2090_216_Asia-Kolkata_lahiri"
     assert k1 == k2
-    assert len({k1, k_kp, k_alt, k_mode}) == 4
+    assert len({k1, k_kp, k_alt}) == 3
 
 
 def test_nakshatra_and_whole_sign_mapping() -> None:
@@ -134,107 +132,65 @@ def test_vimshottari_dasha_balance_and_active_window() -> None:
     moon_lon = 40.0 + (360.0 / 27.0) * 0.5
     dasha = compute_vimshottari_dasha(moon_lon, birth, ref)
 
-    assert dasha.moon_nakshatra == "Rohini"
+    assert dasha.system == "Vimshottari"
     assert dasha.moon_nakshatra_lord == "Moon"
-    assert math.isclose(dasha.balance_fraction, 0.5, abs_tol=1e-5)
-    assert math.isclose(dasha.balance_years_at_birth, 5.0, abs_tol=1e-4)
-    assert len(dasha.timeline) == 9
-    total_yrs = sum(m.duration_years for m in dasha.timeline)
-    assert math.isclose(total_yrs, TOTAL_VIMSHOTTARI_YEARS - 5.0, abs_tol=1e-2)
-    assert dasha.active_mahadasha is not None
-    assert dasha.active_antardasha is not None
+    assert len(dasha.mahadasha_timeline) == 9
+    total_yrs = sum(m.duration_years for m in dasha.mahadasha_timeline)
+    assert math.isclose(total_yrs, TOTAL_VIMSHOTTARI_YEARS - 5.0, abs_tol=0.1)
+    assert dasha.current_mahadasha is not None
+    assert dasha.current_antardasha is not None
+    assert sum(1 for m in dasha.mahadasha_timeline if m.is_current) == 1
 
 
-def test_double_transit_and_retrograde_factor_scoring() -> None:
+def test_transit_notes_contract() -> None:
     lagna = LagnaInfo(
-        lon=10.0,
-        deg_in_rashi=10.0,
-        deg_dms="010°00'00.00\"",
-        rashi_index=0,
-        rashi="Aries",
-        rashi_sanskrit="Mesha",
-        nakshatra_index=0,
-        nakshatra="Ashwini",
-        pada=4,
-        nakshatra_lord="Ketu",
-        house_system="whole_sign",
-        cusps_deg=[i * 30.0 for i in range(12)],
+        longitude=168.4215,
+        rashi_index=5,
+        rashi="Virgo",
+        nakshatra="Hasta",
+        pada=3,
+        degree_in_sign=18.4215,
     )
     natal_planets = [
         PlanetPosition(
+            id="moon",
             name="Moon",
-            body_id=1,
-            lon=100.0,
-            deg_in_rashi=10.0,
-            deg_dms="010°00'00.00\"",
-            rashi_index=3,
-            rashi="Cancer",
-            rashi_sanskrit="Karka",
-            nakshatra_index=7,
-            nakshatra="Pushya",
-            pada=3,
-            nakshatra_lord="Saturn",
-            house=4,
-            speed=13.1,
-            retrograde=False,
-        ),
-        PlanetPosition(
-            name="Saturn",
-            body_id=6,
-            lon=12.0,
-            deg_in_rashi=12.0,
-            deg_dms="012°00'00.00\"",
-            rashi_index=0,
-            rashi="Aries",
-            rashi_sanskrit="Mesha",
-            nakshatra_index=0,
-            nakshatra="Ashwini",
+            abbr="Mo",
+            longitude=250.0,
+            rashi_index=8,
+            rashi="Sagittarius",
+            degree_in_sign=10.0,
+            nakshatra="Mula",
             pada=4,
-            nakshatra_lord="Ketu",
-            house=1,
-            speed=-0.04,
-            retrograde=True,
+            house=4,
+            retrograde=False,
+            speed_deg_per_day=13.1,
         ),
     ]
-    houses = [
-        HouseInfo(
-            house=i + 1,
-            rashi_index=i,
-            rashi=["Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo", "Libra", "Scorpio", "Sagittarius", "Capricorn", "Aquarius", "Pisces"][i],
-            rashi_sanskrit="",
-            lord=["Mars", "Venus", "Mercury", "Moon", "Sun", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Saturn", "Jupiter"][i],
-            cusp_deg=float(i * 30),
-            planets=[],
-        )
-        for i in range(12)
-    ]
-    # Jupiter in Leo (H5) aspects Aries (H1) via 9th drishti; Saturn retrograde in Aries (H1) activates H1!
     transit_raw = [
-        {"name": "Jupiter", "lon": 131.5, "speed": 0.12, "retrograde": False},
-        {"name": "Saturn", "lon": 11.8, "speed": -0.05, "retrograde": True},
-        {"name": "Rahu", "lon": 100.5, "speed": -0.053, "retrograde": True},
-        {"name": "Ketu", "lon": 280.5, "speed": -0.053, "retrograde": True},
+        {"name": "Saturn", "lon": 345.2, "speed": 0.08, "retrograde": False},
+        {"name": "Jupiter", "lon": 100.5, "speed": -0.05, "retrograde": True},
     ]
-    dasha = compute_vimshottari_dasha(
-        moon_lon=100.0,
-        birth_utc=datetime(1995, 1, 1, tzinfo=timezone.utc),
-        reference_utc=datetime(2005, 1, 1, tzinfo=timezone.utc),
-    )
-    transits = analyze_transits(transit_raw=transit_raw, natal_lagna=lagna, natal_planets=natal_planets)
-    sat_t = next(t for t in transits if t.name == "Saturn")
-    assert sat_t.retrograde is True
-    assert sat_t.house_from_lagna == 1
-
-    factors = score_transit_factors(
-        transits=transits,
+    transits = analyze_transits(
+        transit_raw=transit_raw,
         natal_lagna=lagna,
-        natal_houses=houses,
         natal_planets=natal_planets,
-        dasha=dasha,
+        reference_utc=datetime(2026, 12, 20, 5, 54, tzinfo=timezone.utc),
     )
-    categories = {f.category for f in factors}
-    assert "double_transit" in categories
-    assert "nodal_axis" in categories
+    assert transits.as_of_date == "2026-12-20"
+    assert len(transits.notes) == 2
+
+    sat = transits.notes[0]
+    assert sat.planet == "Saturn"
+    assert sat.rashi == "Pisces"
+    assert sat.house_from_lagna == 7
+    assert sat.house_from_moon == 4
+    assert sat.retrograde is False
+    assert "7th house axis from Lagna" in sat.summary
+
+    jup = transits.notes[1]
+    assert jup.retrograde is True
+    assert "retrograde" in jup.summary
 
 
 # ---------------------------------------------------------------------------
@@ -249,16 +205,17 @@ def test_health_endpoint() -> None:
     body = resp.json()
     assert body["ok"] is True
     assert body["ephe_mode"] in {"swieph", "moseph"}
+    assert body["ephe_version"].startswith("Swiss Ephemeris")
     assert isinstance(body["ephe_path"], str) and len(body["ephe_path"]) > 0
 
 
 @pytest.mark.skipif(not HAS_FASTAPI or swe is None, reason="Requires fastapi, httpx, and pyswisseph")
-def test_kundli_endpoint_ketu_opposition_and_retrograde() -> None:
+def test_kundli_endpoint_matches_contract_and_invariants() -> None:
     client = TestClient(fastapi_app)
     payload = {
-        "name": "Retrograde Saturn Fixture",
-        "date": "2024-08-15",
-        "time": "14:30:00",
+        "name": "Aarav Sharma",
+        "date": "1994-08-15",
+        "time": "09:42",
         "place": "New Delhi, India",
         "latitude": 28.6139,
         "longitude": 77.2090,
@@ -271,38 +228,73 @@ def test_kundli_endpoint_ketu_opposition_and_retrograde() -> None:
     assert r1.status_code == 200
     data = r1.json()
 
-    assert data["time"]["utc_iso"] == "2024-08-15T09:00:00Z"
-    assert data["time"]["utc_offset"] == "+05:30"
-    assert len(data["chart_key"]) == 64
+    expected_top_keys = {
+        "ephe_mode",
+        "ephe_version",
+        "chart_key",
+        "calculated_at",
+        "utc_datetime",
+        "julian_day_ut",
+        "ayanamsa",
+        "native",
+        "lagna",
+        "planets",
+        "houses",
+        "dasha",
+        "transits",
+    }
+    assert set(data.keys()) == expected_top_keys
+    assert data["ephe_mode"] == "remote"
+    assert data["ephe_version"].startswith("Swiss Ephemeris")
+    assert data["chart_key"] == "kundli_1994-08-15_0942_28.6139_77.2090_216_Asia-Kolkata_lahiri"
+    assert data["utc_datetime"] == "1994-08-15T04:12:00.000Z"
+    assert data["calculated_at"].endswith("Z")
+    assert set(data["ayanamsa"].keys()) == {"id", "label", "value_deg"}
+    assert data["ayanamsa"]["id"] == "lahiri"
+    assert data["ayanamsa"]["label"] == "Lahiri (Chitrapaksha)"
+    assert data["native"]["altitude"] == 216
+    assert set(data["lagna"].keys()) == {
+        "longitude",
+        "rashi_index",
+        "rashi",
+        "nakshatra",
+        "pada",
+        "degree_in_sign",
+    }
 
-    planets = {p["name"]: p for p in data["planets"]}
+    assert len(data["houses"]) == 12
+    assert data["houses"][0]["cusp_longitude"] == data["lagna"]["longitude"]
+    assert set(data["houses"][0].keys()) == {"house", "rashi_index", "rashi", "cusp_longitude"}
+
+    planets = {p["id"]: p for p in data["planets"]}
     assert set(planets.keys()) == {
-        "Sun",
-        "Moon",
-        "Mercury",
-        "Venus",
-        "Mars",
-        "Jupiter",
-        "Saturn",
-        "Rahu",
-        "Ketu",
+        "sun",
+        "moon",
+        "mercury",
+        "venus",
+        "mars",
+        "jupiter",
+        "saturn",
+        "rahu",
+        "ketu",
     }
 
     # Exact Ketu opposition invariant.
-    rahu = planets["Rahu"]
-    ketu = planets["Ketu"]
-    expected_ketu = (rahu["lon"] + 180.0) % 360.0
-    assert math.isclose(ketu["lon"], expected_ketu, abs_tol=1e-5)
-    assert ketu["is_derived"] is True
+    rahu = planets["rahu"]
+    ketu = planets["ketu"]
+    expected_ketu = (rahu["longitude"] + 180.0) % 360.0
+    assert math.isclose(ketu["longitude"], expected_ketu, abs_tol=1e-3)
     assert ketu["retrograde"] == rahu["retrograde"]
+    assert ketu["abbr"] == "Ke"
 
     # Every planet's retrograde flag matches sign of speed.
     for p in planets.values():
-        assert p["retrograde"] == (p["speed"] < 0.0)
+        assert p["retrograde"] == (p["speed_deg_per_day"] < 0.0)
 
-    # August 2024 had retrograde Saturn and Mercury.
-    assert planets["Saturn"]["retrograde"] is True
-    assert planets["Mercury"]["retrograde"] is True
+    assert data["dasha"]["system"] == "Vimshottari"
+    assert len(data["dasha"]["mahadasha_timeline"]) == 9
+    assert data["transits"]["as_of_date"] == "2026-12-20"
+    assert len(data["transits"]["notes"]) == 9
 
     # Determinism check & ayanamsa sensitivity.
     r2 = client.post("/v1/charts/kundli", json=payload)
@@ -394,4 +386,3 @@ def test_kundli_request_accepts_place_only_and_rejects_half_coords() -> None:
             place="Varanasi, India",
             latitude=25.3167,
         )
-

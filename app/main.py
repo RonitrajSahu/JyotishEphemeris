@@ -9,16 +9,16 @@ from fastapi.middleware.cors import CORSMiddleware
 import httpx
 
 from .dasha import compute_vimshottari_dasha
-from .ephemeris import HOUSE_SYSTEM_NAME, compute_ephemeris, resolve_ephe_config
+from .ephemeris import compute_ephemeris, format_altitude_value, get_ephe_version, resolve_ephe_config
 from .geocoding import PlaceNotFoundError, resolve_place, search_places
 from .schemas import (
     HealthResponse,
     KundliRequest,
     KundliResponse,
-    MetaInfo,
+    NativeInfo,
     PlaceSearchResponse,
 )
-from .transits import analyze_transits, score_transit_factors
+from .transits import analyze_transits
 
 
 def _allowed_origins() -> list[str]:
@@ -46,7 +46,12 @@ app.add_middleware(
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 def health() -> HealthResponse:
     ephe_path, ephe_mode = resolve_ephe_config()
-    return HealthResponse(ok=True, ephe_mode=ephe_mode, ephe_path=ephe_path)
+    return HealthResponse(
+        ok=True,
+        ephe_mode=ephe_mode,
+        ephe_version=get_ephe_version(ephe_mode),
+        ephe_path=ephe_path,
+    )
 
 
 @app.get("/v1/places/search", response_model=PlaceSearchResponse, tags=["Geocoding"])
@@ -65,7 +70,6 @@ def place_search(
 
 @app.post("/v1/charts/kundli", response_model=KundliResponse, tags=["Charts"])
 def create_kundli(payload: KundliRequest) -> KundliResponse:
-    resolved_from_place = False
     lat = payload.latitude
     lon = payload.longitude
     alt = payload.altitude
@@ -85,7 +89,6 @@ def create_kundli(payload: KundliRequest) -> KundliResponse:
                 detail="Geocoding service is unreachable. Supply latitude, longitude, and timezone manually.",
             ) from exc
 
-        resolved_from_place = True
         if lat is None or lon is None:
             lat = match.latitude
             lon = match.longitude
@@ -97,26 +100,17 @@ def create_kundli(payload: KundliRequest) -> KundliResponse:
             place_label = match.label
 
     effective_alt = 0.0 if alt is None else float(alt)
-    effective_payload = payload.model_copy(
-        update={
-            "place": place_label,
-            "latitude": lat,
-            "longitude": lon,
-            "altitude": effective_alt,
-            "timezone": tz_name,
-        }
-    )
 
     try:
         ephe = compute_ephemeris(
-            date_str=effective_payload.date,
-            time_str=effective_payload.time,
+            date_str=payload.date,
+            time_str=payload.time,
             tz_name=tz_name,
             latitude=lat,
             longitude=lon,
             altitude=effective_alt,
-            ayanamsa_mode=effective_payload.ayanamsa,
-            transit_at_utc=effective_payload.transit_at_utc,
+            ayanamsa_mode=payload.ayanamsa,
+            transit_at_utc=payload.transit_at_utc,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -127,7 +121,7 @@ def create_kundli(payload: KundliRequest) -> KundliResponse:
 
     moon_pos = next(p for p in ephe.planets if p.name == "Moon")
     dasha = compute_vimshottari_dasha(
-        moon_lon=moon_pos.lon,
+        moon_lon=moon_pos.longitude,
         birth_utc=ephe.natal_utc,
         reference_utc=ephe.transit_utc,
     )
@@ -135,32 +129,30 @@ def create_kundli(payload: KundliRequest) -> KundliResponse:
         transit_raw=ephe.transit_raw,
         natal_lagna=ephe.lagna,
         natal_planets=ephe.planets,
-    )
-    transit_factors = score_transit_factors(
-        transits=transits,
-        natal_lagna=ephe.lagna,
-        natal_houses=ephe.houses,
-        natal_planets=ephe.planets,
-        dasha=dasha,
+        reference_utc=ephe.transit_utc,
     )
 
     return KundliResponse(
+        ephe_mode="remote",
+        ephe_version=ephe.ephe_version,
         chart_key=ephe.chart_key,
-        input=effective_payload,
-        meta=MetaInfo(
-            service="JyotishEphemeris",
-            ephe_mode=ephe.ephe_mode,
-            ephe_path=ephe.ephe_path,
-            house_system=HOUSE_SYSTEM_NAME,
-            node_mode="TRUE_NODE",
-            resolved_from_place=resolved_from_place,
-        ),
-        time=ephe.time,
+        calculated_at=ephe.calculated_at,
+        utc_datetime=ephe.utc_datetime,
+        julian_day_ut=ephe.julian_day_ut,
         ayanamsa=ephe.ayanamsa,
+        native=NativeInfo(
+            name=payload.name,
+            date=payload.date,
+            time=payload.time,
+            place=place_label,
+            latitude=lat,
+            longitude=lon,
+            altitude=format_altitude_value(effective_alt),
+            timezone=tz_name,
+        ),
         lagna=ephe.lagna,
-        houses=ephe.houses,
         planets=ephe.planets,
+        houses=ephe.houses,
         dasha=dasha,
         transits=transits,
-        transit_factors=transit_factors,
     )

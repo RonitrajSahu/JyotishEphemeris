@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Check, Copy, Play } from 'lucide-react';
-import type { KundliRequest, KundliResponse } from '../lib/ephemerisEngine';
+import type { KundliContractResponse, KundliRequest } from '../lib/ephemerisEngine';
 
 interface ApiContractViewProps {
   request: KundliRequest;
-  response: KundliResponse;
+  response: KundliContractResponse;
   baseUrl: string;
   onBaseUrlChange: (url: string) => void;
   liveHealth: { state: 'idle' | 'loading' | 'ok' | 'error'; detail: string };

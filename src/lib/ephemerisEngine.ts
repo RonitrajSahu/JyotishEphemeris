@@ -178,6 +178,106 @@ export interface KundliResponse {
   transit_factors: TransitFactor[];
 }
 
+export interface ContractAyanamsaInfo {
+  id: AyanamsaMode;
+  label: string;
+  value_deg: number;
+}
+
+export interface ContractNativeInfo {
+  name: string;
+  date: string;
+  time: string;
+  place: string;
+  latitude: number;
+  longitude: number;
+  altitude: number;
+  timezone: string;
+}
+
+export interface ContractLagnaInfo {
+  longitude: number;
+  rashi_index: number;
+  rashi: string;
+  nakshatra: string;
+  pada: number;
+  degree_in_sign: number;
+}
+
+export interface ContractPlanetPosition {
+  id: string;
+  name: string;
+  abbr: string;
+  longitude: number;
+  rashi_index: number;
+  rashi: string;
+  degree_in_sign: number;
+  nakshatra: string;
+  pada: number;
+  house: number;
+  retrograde: boolean;
+  speed_deg_per_day: number;
+}
+
+export interface ContractHouseInfo {
+  house: number;
+  rashi_index: number;
+  rashi: string;
+  cusp_longitude: number;
+}
+
+export interface ContractDashaWindow {
+  lord: string;
+  start_date: string;
+  end_date: string;
+}
+
+export interface ContractMahadashaItem {
+  lord: string;
+  start_date: string;
+  end_date: string;
+  duration_years: number;
+  is_current: boolean;
+}
+
+export interface ContractDashaInfo {
+  system: 'Vimshottari';
+  moon_nakshatra_lord: string;
+  current_mahadasha: ContractDashaWindow | null;
+  current_antardasha: ContractDashaWindow | null;
+  mahadasha_timeline: ContractMahadashaItem[];
+}
+
+export interface ContractTransitNote {
+  planet: string;
+  rashi: string;
+  house_from_lagna: number;
+  house_from_moon: number;
+  retrograde: boolean;
+  summary: string;
+}
+
+export interface ContractTransitsInfo {
+  as_of_date: string;
+  notes: ContractTransitNote[];
+}
+
+export interface KundliContractResponse {
+  ephe_mode: 'remote' | 'local';
+  ephe_version: string;
+  chart_key: string;
+  calculated_at: string;
+  utc_datetime: string;
+  julian_day_ut: number;
+  ayanamsa: ContractAyanamsaInfo;
+  native: ContractNativeInfo;
+  lagna: ContractLagnaInfo;
+  planets: ContractPlanetPosition[];
+  houses: ContractHouseInfo[];
+  dasha: ContractDashaInfo;
+  transits: ContractTransitsInfo;
+}
+
 export const RASHIS: ReadonlyArray<readonly [string, string, string]> = [
   ['Aries', 'Mesha', 'Mars'],
   ['Taurus', 'Vrishabha', 'Venus'],
@@ -1210,5 +1310,249 @@ export function computeKundliPreview(req: KundliRequest): KundliResponse {
     dasha,
     transits,
     transit_factors,
+  };
+}
+
+const AYANAMSA_LABELS: Record<AyanamsaMode, string> = {
+  lahiri: 'Lahiri (Chitrapaksha)',
+  raman: 'B.V. Raman',
+  kp: 'KP (Krishnamurti)',
+  fagan_bradley: 'Fagan-Bradley',
+  yukteshwar: 'Sri Yukteshwar',
+};
+
+const PLANET_ABBR: Record<string, string> = {
+  Sun: 'Su',
+  Moon: 'Mo',
+  Mercury: 'Me',
+  Venus: 'Ve',
+  Mars: 'Ma',
+  Jupiter: 'Ju',
+  Saturn: 'Sa',
+  Rahu: 'Ra',
+  Ketu: 'Ke',
+};
+
+function ordinal(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 10 && mod100 <= 20) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+function toIsoMs(iso: string): string {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : new Date().toISOString();
+}
+
+export function computeContractChartKey(req: KundliRequest): string {
+  const hhmm = req.time.slice(0, 5).replace(':', '');
+  const tzSlug = req.timezone.trim().replace(/\//g, '-');
+  const altRounded = Math.round(req.altitude * 10) / 10;
+  const altStr = Number.isInteger(altRounded) ? String(altRounded) : String(altRounded);
+  return `kundli_${req.date}_${hhmm}_${req.latitude.toFixed(4)}_${req.longitude.toFixed(4)}_${altStr}_${tzSlug}_${req.ayanamsa}`;
+}
+
+export function toContractResponse(
+  preview: KundliResponse,
+  options?: { epheMode?: 'remote' | 'local'; epheVersion?: string; calculatedAt?: string }
+): KundliContractResponse {
+  const epheMode = options?.epheMode ?? 'local';
+  const epheVersion = options?.epheVersion ?? 'Meeus analytical preview';
+  const calculatedAt = options?.calculatedAt ?? new Date().toISOString();
+  const altRounded = Math.round(preview.input.altitude * 10) / 10;
+
+  const activeMd = preview.dasha.timeline.find((m) => m.is_active) ?? null;
+  let activeAd: { lord: string; start_date: string; end_date: string } | null = null;
+  if (activeMd) {
+    const ad = activeMd.antardashas.find((a) => a.is_active);
+    if (ad) {
+      activeAd = {
+        lord: ad.lord,
+        start_date: ad.start_utc.slice(0, 10),
+        end_date: ad.end_utc.slice(0, 10),
+      };
+    }
+  }
+
+  return {
+    ephe_mode: epheMode,
+    ephe_version: epheVersion,
+    chart_key: computeContractChartKey(preview.input),
+    calculated_at: calculatedAt,
+    utc_datetime: toIsoMs(preview.time.utc_iso),
+    julian_day_ut: roundTo(preview.time.jd_ut, 6),
+    ayanamsa: {
+      id: preview.ayanamsa.mode,
+      label: AYANAMSA_LABELS[preview.ayanamsa.mode],
+      value_deg: roundTo(preview.ayanamsa.value_deg, 5),
+    },
+    native: {
+      name: preview.input.name,
+      date: preview.input.date,
+      time: preview.input.time,
+      place: preview.input.place,
+      latitude: preview.input.latitude,
+      longitude: preview.input.longitude,
+      altitude: altRounded,
+      timezone: preview.input.timezone,
+    },
+    lagna: {
+      longitude: roundTo(preview.lagna.lon, 4),
+      rashi_index: preview.lagna.rashi_index,
+      rashi: preview.lagna.rashi,
+      nakshatra: preview.lagna.nakshatra,
+      pada: preview.lagna.pada,
+      degree_in_sign: roundTo(preview.lagna.deg_in_rashi, 4),
+    },
+    planets: preview.planets.map((p) => ({
+      id: p.name.toLowerCase(),
+      name: p.name,
+      abbr: PLANET_ABBR[p.name] ?? p.name.slice(0, 2),
+      longitude: roundTo(p.lon, 4),
+      rashi_index: p.rashi_index,
+      rashi: p.rashi,
+      degree_in_sign: roundTo(p.deg_in_rashi, 4),
+      nakshatra: p.nakshatra,
+      pada: p.pada,
+      house: p.house,
+      retrograde: p.retrograde,
+      speed_deg_per_day: roundTo(p.speed, 4),
+    })),
+    houses: preview.houses.map((h) => ({
+      house: h.house,
+      rashi_index: h.rashi_index,
+      rashi: h.rashi,
+      cusp_longitude: h.house === 1 ? roundTo(preview.lagna.lon, 4) : h.cusp_deg,
+    })),
+    dasha: {
+      system: 'Vimshottari',
+      moon_nakshatra_lord: preview.dasha.moon_nakshatra_lord,
+      current_mahadasha: activeMd
+        ? {
+            lord: activeMd.lord,
+            start_date: activeMd.start_utc.slice(0, 10),
+            end_date: activeMd.end_utc.slice(0, 10),
+          }
+        : null,
+      current_antardasha: activeAd,
+      mahadasha_timeline: preview.dasha.timeline.map((m) => ({
+        lord: m.lord,
+        start_date: m.start_utc.slice(0, 10),
+        end_date: m.end_utc.slice(0, 10),
+        duration_years: roundTo(m.duration_years, 2),
+        is_current: m.is_active,
+      })),
+    },
+    transits: {
+      as_of_date: preview.time.transit_at_utc.slice(0, 10),
+      notes: preview.transits.map((t) => {
+        const motionPhrase = t.retrograde && t.name !== 'Rahu' && t.name !== 'Ketu' ? 'retrograde ' : '';
+        return {
+          planet: t.name,
+          rashi: t.rashi,
+          house_from_lagna: t.house_from_lagna,
+          house_from_moon: t.house_from_moon,
+          retrograde: t.retrograde,
+          summary: `Transit ${motionPhrase}${t.name} activates the ${ordinal(t.house_from_lagna)} house axis from Lagna (${t.rashi}, ${ordinal(t.house_from_moon)} from Moon).`,
+        };
+      }),
+    },
+  };
+}
+
+export function mergeContractIntoPreview(
+  basePreview: KundliResponse,
+  contract: KundliContractResponse
+): KundliResponse {
+  const lagnaNak = lonToNakshatra(contract.lagna.longitude);
+  const lagnaRashi = RASHIS[contract.lagna.rashi_index] ?? RASHIS[0];
+  const lagna: LagnaInfo = {
+    ...basePreview.lagna,
+    lon: contract.lagna.longitude,
+    deg_in_rashi: contract.lagna.degree_in_sign,
+    deg_dms: formatDms(contract.lagna.degree_in_sign),
+    rashi_index: contract.lagna.rashi_index,
+    rashi: contract.lagna.rashi,
+    rashi_sanskrit: lagnaRashi[1],
+    nakshatra_index: lagnaNak.nakshatra_index,
+    nakshatra: contract.lagna.nakshatra,
+    pada: contract.lagna.pada,
+    nakshatra_lord: lagnaNak.nakshatra_lord,
+    cusps_deg: contract.houses.map((h) => h.cusp_longitude),
+  };
+
+  const planets: PlanetPosition[] = contract.planets.map((p) => {
+    const rTuple = RASHIS[p.rashi_index] ?? RASHIS[0];
+    const nInfo = lonToNakshatra(p.longitude);
+    return {
+      name: p.name,
+      body_id: BODY_IDS[p.name] ?? null,
+      lon: p.longitude,
+      deg_in_rashi: p.degree_in_sign,
+      deg_dms: formatDms(p.degree_in_sign),
+      rashi_index: p.rashi_index,
+      rashi: p.rashi,
+      rashi_sanskrit: rTuple[1],
+      nakshatra_index: nInfo.nakshatra_index,
+      nakshatra: p.nakshatra,
+      pada: p.pada,
+      nakshatra_lord: nInfo.nakshatra_lord,
+      house: p.house,
+      speed: p.speed_deg_per_day,
+      retrograde: p.retrograde,
+      is_derived: p.id === 'ketu',
+    };
+  });
+
+  const houses: HouseInfo[] = contract.houses.map((h) => {
+    const rTuple = RASHIS[h.rashi_index] ?? RASHIS[0];
+    return {
+      house: h.house,
+      rashi_index: h.rashi_index,
+      rashi: h.rashi,
+      rashi_sanskrit: rTuple[1],
+      lord: rTuple[2],
+      cusp_deg: h.cusp_longitude,
+      planets: planets.filter((p) => p.house === h.house).map((p) => p.name),
+    };
+  });
+
+  return {
+    ...basePreview,
+    chart_key: contract.chart_key,
+    input: {
+      ...basePreview.input,
+      ...contract.native,
+      ayanamsa: contract.ayanamsa.id,
+    },
+    time: {
+      ...basePreview.time,
+      utc_iso: contract.utc_datetime,
+      jd_ut: contract.julian_day_ut,
+    },
+    ayanamsa: {
+      ...basePreview.ayanamsa,
+      mode: contract.ayanamsa.id,
+      value_deg: contract.ayanamsa.value_deg,
+      value_dms: formatDms(contract.ayanamsa.value_deg),
+    },
+    lagna,
+    planets,
+    houses,
+    dasha: {
+      ...basePreview.dasha,
+      moon_nakshatra_lord: contract.dasha.moon_nakshatra_lord,
+      active_mahadasha: contract.dasha.current_mahadasha?.lord ?? basePreview.dasha.active_mahadasha,
+      active_antardasha: contract.dasha.current_antardasha?.lord ?? basePreview.dasha.active_antardasha,
+    },
   };
 }

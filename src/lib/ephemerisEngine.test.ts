@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeChartKey,
+  computeContractChartKey,
   computeKundliPreview,
   computeVimshottariDasha,
   formatDms,
   localToUtc,
   normalizeDeg,
   sha256Hex,
+  toContractResponse,
   validateKundliRequest,
 } from './ephemerisEngine';
 
@@ -82,6 +84,61 @@ test('chart_key is deterministic and reacts to ayanamsa and altitude changes', (
   assert.equal(k1, k2);
   assert.notEqual(k1, kKp);
   assert.notEqual(k1, kAlt);
+});
+
+test('toContractResponse matches exact requested JSON schema and readable chart_key', () => {
+  const req = {
+    name: 'Aarav Sharma',
+    date: '1994-08-15',
+    time: '09:42',
+    place: 'New Delhi, India',
+    latitude: 28.6139,
+    longitude: 77.209,
+    altitude: 216,
+    timezone: 'Asia/Kolkata',
+    ayanamsa: 'lahiri' as const,
+    transit_at_utc: '2026-12-20T05:54:27Z',
+  };
+  assert.equal(
+    computeContractChartKey(req),
+    'kundli_1994-08-15_0942_28.6139_77.2090_216_Asia-Kolkata_lahiri'
+  );
+
+  const preview = computeKundliPreview(req);
+  const contract = toContractResponse(preview, {
+    epheMode: 'remote',
+    epheVersion: 'Swiss Ephemeris 2.10.03',
+    calculatedAt: '2026-12-20T05:54:27.000Z',
+  });
+
+  assert.deepEqual(Object.keys(contract), [
+    'ephe_mode',
+    'ephe_version',
+    'chart_key',
+    'calculated_at',
+    'utc_datetime',
+    'julian_day_ut',
+    'ayanamsa',
+    'native',
+    'lagna',
+    'planets',
+    'houses',
+    'dasha',
+    'transits',
+  ]);
+  assert.equal(contract.ephe_mode, 'remote');
+  assert.equal(contract.utc_datetime, '1994-08-15T04:12:00.000Z');
+  assert.equal(contract.ayanamsa.id, 'lahiri');
+  assert.equal(contract.ayanamsa.label, 'Lahiri (Chitrapaksha)');
+  assert.equal(contract.native.altitude, 216);
+  assert.equal(contract.houses.length, 12);
+  assert.equal(contract.houses[0].cusp_longitude, contract.lagna.longitude);
+  assert.equal(contract.planets[0].id, 'sun');
+  assert.equal(contract.planets[0].abbr, 'Su');
+  assert.equal(contract.dasha.system, 'Vimshottari');
+  assert.equal(contract.dasha.mahadasha_timeline.length, 9);
+  assert.equal(contract.transits.as_of_date, '2026-12-20');
+  assert.equal(contract.transits.notes.length, 9);
 });
 
 test('Vimshottari dasha covers 120 years minus elapsed birth balance', () => {

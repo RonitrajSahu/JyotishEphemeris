@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import {
   computeKundliPreview,
+  mergeContractIntoPreview,
+  toContractResponse,
   validateKundliRequest,
+  type KundliContractResponse,
   type KundliRequest,
-  type KundliResponse,
 } from './lib/ephemerisEngine';
 import { searchPlaces, type PlaceResult } from './lib/geocoding';
 import { CHART_PRESETS } from './components/presets';
@@ -42,11 +44,23 @@ export default function App() {
     state: 'idle' | 'loading' | 'ok' | 'error';
     detail: string;
   }>({ state: 'idle', detail: '' });
-  const [liveResponse, setLiveResponse] = useState<KundliResponse | null>(null);
+  const [liveResponse, setLiveResponse] = useState<KundliContractResponse | null>(null);
   const [liveKundliError, setLiveKundliError] = useState<string | null>(null);
 
   const previewResponse = useMemo(() => computeKundliPreview(committedReq), [committedReq]);
-  const response = liveResponse ?? previewResponse;
+  const previewContract = useMemo(
+    () =>
+      toContractResponse(previewResponse, {
+        epheMode: 'local',
+        epheVersion: 'Meeus analytical preview',
+      }),
+    [previewResponse]
+  );
+  const contractResponse = liveResponse ?? previewContract;
+  const response = useMemo(
+    () => (liveResponse ? mergeContractIntoPreview(previewResponse, liveResponse) : previewResponse),
+    [previewResponse, liveResponse]
+  );
 
   const handleCompute = async (req: KundliRequest) => {
     let nextReq: KundliRequest = { ...req };
@@ -136,7 +150,7 @@ export default function App() {
       const data = await res.json();
       setLiveHealth({
         state: 'ok',
-        detail: `ok=${String(data.ok)} · ephe_mode=${String(data.ephe_mode)} · ephe_path=${String(data.ephe_path)}`,
+        detail: `ok=${String(data.ok)} · ephe_mode=${String(data.ephe_mode)} · ephe_version=${String(data.ephe_version ?? 'unknown')} · ephe_path=${String(data.ephe_path)}`,
       });
     } catch {
       setLiveHealth({
@@ -171,7 +185,7 @@ export default function App() {
         setLiveKundliError(`Upstream returned HTTP ${res.status}: ${errText.slice(0, 180)}`);
         return;
       }
-      const data = (await res.json()) as KundliResponse;
+      const data = (await res.json()) as KundliContractResponse;
       setCommittedReq({ ...draft });
       setLiveResponse(data);
     } catch {
@@ -183,7 +197,7 @@ export default function App() {
 
   const copyChartKey = async () => {
     try {
-      await navigator.clipboard.writeText(response.chart_key);
+      await navigator.clipboard.writeText(contractResponse.chart_key);
       setCopiedKey(true);
       setTimeout(() => setCopiedKey(false), 1500);
     } catch {
@@ -292,7 +306,7 @@ export default function App() {
               </div>
               {activeTab !== 'code' && (
                 <span className="font-mono text-xs text-slate-500">
-                  {liveResponse ? 'Live localhost:8000' : 'Preview (Meeus model)'} · ephe_mode: {response.meta.ephe_mode}
+                  {liveResponse ? 'Live localhost:8000' : 'Preview (Meeus model)'} · ephe_mode: {contractResponse.ephe_mode} · {contractResponse.ephe_version}
                 </span>
               )}
             </div>
@@ -344,15 +358,15 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Deterministic SHA-256 chart_key bar */}
+                {/* Deterministic readable chart_key bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5">
                   <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-                    <span className="font-medium text-slate-600">chart_key (SHA-256)</span>
+                    <span className="font-medium text-slate-600">chart_key</span>
                     <code
                       data-testid="chart-key"
                       className="truncate font-mono text-[11.5px] text-slate-900"
                     >
-                      {response.chart_key}
+                      {contractResponse.chart_key}
                     </code>
                   </div>
                   <button
@@ -445,7 +459,7 @@ export default function App() {
             {activeTab === 'api' && (
               <ApiContractView
                 request={draft}
-                response={response}
+                response={contractResponse}
                 baseUrl={baseUrl}
                 onBaseUrlChange={setBaseUrl}
                 liveHealth={liveHealth}

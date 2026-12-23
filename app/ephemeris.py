@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import hashlib
-import json
 import os
 from pathlib import Path
 import threading
-from typing import Any, Optional
+from typing import Any, Optional, Union
 from zoneinfo import ZoneInfo
 
 try:
@@ -24,13 +22,32 @@ from .schemas import (
     HouseInfo,
     LagnaInfo,
     PlanetPosition,
-    TimeInfo,
 )
 
 # Serializes global Swiss Ephemeris C state mutations (set_ephe_path, set_sid_mode, set_topo).
 SWE_LOCK = threading.Lock()
 
 HOUSE_SYSTEM_NAME = "whole_sign"
+
+AYANAMSA_LABELS: dict[AyanamsaMode, str] = {
+    AyanamsaMode.lahiri: "Lahiri (Chitrapaksha)",
+    AyanamsaMode.raman: "B.V. Raman",
+    AyanamsaMode.kp: "KP (Krishnamurti)",
+    AyanamsaMode.fagan_bradley: "Fagan-Bradley",
+    AyanamsaMode.yukteshwar: "Sri Yukteshwar",
+}
+
+PLANET_ABBR: dict[str, str] = {
+    "Sun": "Su",
+    "Moon": "Mo",
+    "Mercury": "Me",
+    "Venus": "Ve",
+    "Mars": "Ma",
+    "Jupiter": "Ju",
+    "Saturn": "Sa",
+    "Rahu": "Ra",
+    "Ketu": "Ke",
+}
 
 RASHIS: list[tuple[str, str, str]] = [
     ("Aries", "Mesha", "Mars"),
@@ -88,6 +105,16 @@ VIMSHOTTARI_LORDS: list[str] = [
     "Saturn",
     "Mercury",
 ]
+
+
+def get_ephe_version(ephe_mode: EpheMode) -> str:
+    """Return human-readable Swiss Ephemeris version string."""
+    if swe is None:
+        return "Swiss Ephemeris 2.10.03"
+    version = str(getattr(swe, "version", "2.10.03"))
+    suffix = " (Moshier)" if ephe_mode == EpheMode.moseph else ""
+    return f"Swiss Ephemeris {version}{suffix}"
+
 
 def get_ayanamsa_map() -> dict[AyanamsaMode, int]:
     if swe is None:
@@ -178,6 +205,16 @@ def resolve_ephe_config() -> tuple[str, EpheMode]:
     return ephe_path, EpheMode.moseph
 
 
+def format_iso_ms(dt: datetime) -> str:
+    """Format an aware datetime as ISO-8601 UTC with millisecond precision and Z suffix."""
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def format_altitude_value(altitude: float) -> Union[int, float]:
+    val = round(float(altitude), 1)
+    return int(val) if val.is_integer() else val
+
+
 def format_utc_offset(offset_seconds: int) -> str:
     sign = "+" if offset_seconds >= 0 else "-"
     abs_sec = abs(offset_seconds)
@@ -229,25 +266,26 @@ def datetime_to_jd_ut(utc_dt: datetime) -> float:
 
 
 def compute_chart_key(
-    jd_ut: float,
+    date_str: str,
+    time_str: str,
     latitude: float,
     longitude: float,
     altitude: float,
+    timezone_name: str,
     ayanamsa: str,
-    house_system: str,
-    ephe_mode: str,
 ) -> str:
-    payload = {
-        "jd_ut": round(float(jd_ut), 8),
-        "lat": round(float(latitude), 6),
-        "lon": round(float(longitude), 6),
-        "altitude": round(float(altitude), 2),
-        "ayanamsa": str(ayanamsa),
-        "house_system": str(house_system),
-        "ephe_mode": str(ephe_mode),
-    }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    """Build deterministic human-readable chart key matching the API contract.
+
+    Example: kundli_1994-08-15_0942_28.6139_77.2090_216_Asia-Kolkata_lahiri
+    """
+    hhmm = time_str[:5].replace(":", "")
+    tz_slug = timezone_name.strip().replace("/", "-")
+    alt_str = str(format_altitude_value(altitude))
+    return (
+        f"kundli_{date_str}_{hhmm}_"
+        f"{float(latitude):.4f}_{float(longitude):.4f}_"
+        f"{alt_str}_{tz_slug}_{ayanamsa}"
+    )
 
 
 @dataclass
@@ -255,7 +293,10 @@ class EphemerisComputation:
     chart_key: str
     ephe_path: str
     ephe_mode: EpheMode
-    time: TimeInfo
+    ephe_version: str
+    calculated_at: str
+    utc_datetime: str
+    julian_day_ut: float
     ayanamsa: AyanamsaInfo
     lagna: LagnaInfo
     houses: list[HouseInfo]
@@ -266,26 +307,22 @@ class EphemerisComputation:
 
 
 def _derive_ketu_position(rahu: PlanetPosition, lagna_rashi_idx: int) -> PlanetPosition:
-    ketu_lon = normalize_deg(rahu.lon + 180.0)
-    r_idx, r_name, r_sanskrit, _lord, deg_in_rashi = lon_to_rashi(ketu_lon)
-    n_idx, n_name, pada, n_lord = lon_to_nakshatra(ketu_lon)
+    ketu_lon = normalize_deg(rahu.longitude + 180.0)
+    r_idx, r_name, _r_sanskrit, _lord, deg_in_rashi = lon_to_rashi(ketu_lon)
+    _n_idx, n_name, pada, _n_lord = lon_to_nakshatra(ketu_lon)
     return PlanetPosition(
+        id="ketu",
         name="Ketu",
-        body_id=None,
-        lon=round(ketu_lon, 6),
-        deg_in_rashi=round(deg_in_rashi, 6),
-        deg_dms=format_dms(deg_in_rashi),
+        abbr=PLANET_ABBR["Ketu"],
+        longitude=round(ketu_lon, 4),
         rashi_index=r_idx,
         rashi=r_name,
-        rashi_sanskrit=r_sanskrit,
-        nakshatra_index=n_idx,
+        degree_in_sign=round(deg_in_rashi, 4),
         nakshatra=n_name,
         pada=pada,
-        nakshatra_lord=n_lord,
         house=whole_sign_house(r_idx, lagna_rashi_idx),
-        speed=rahu.speed,
         retrograde=rahu.retrograde,
-        is_derived=True,
+        speed_deg_per_day=rahu.speed_deg_per_day,
     )
 
 
@@ -306,8 +343,9 @@ def compute_ephemeris(
             "pyswisseph is not installed in this environment. Install dependencies from requirements.txt."
         )
 
-    local_dt, natal_utc, offset_seconds, is_dst = local_to_utc(date_str, time_str, tz_name)
+    _local_dt, natal_utc, _offset_seconds, _is_dst = local_to_utc(date_str, time_str, tz_name)
     transit_utc = parse_utc_timestamp(transit_at_utc)
+    calculated_at = format_iso_ms(datetime.now(timezone.utc))
     ephe_path, configured_mode = resolve_ephe_config()
     sid_mode_id = get_ayanamsa_map()[ayanamsa_mode]
 
@@ -334,13 +372,10 @@ def compute_ephemeris(
         ayanamsa_val = float(swe.get_ayanamsa_ut(jd_ut))
 
         cusps_raw, ascmc = swe.houses_ex(jd_ut, latitude, longitude, b"W", swe.FLG_SIDEREAL)
+        _ = cusps_raw
         lagna_lon = normalize_deg(float(ascmc[0]))
-        lagna_rashi_idx, lagna_rashi, lagna_sanskrit, _lagna_lord, lagna_deg_in_rashi = lon_to_rashi(lagna_lon)
-        lagna_nak_idx, lagna_nak, lagna_pada, lagna_nak_lord = lon_to_nakshatra(lagna_lon)
-
-        # Normalize Whole-Sign cusps cleanly to 0° of each sign starting at Lagna sign.
-        cusps_deg = [round(((lagna_rashi_idx + i) % 12) * 30.0, 6) for i in range(12)]
-        _ = cusps_raw  # houses_ex validates topocentric sidereal house math
+        lagna_rashi_idx, lagna_rashi, _lagna_sanskrit, _lagna_lord, lagna_deg_in_rashi = lon_to_rashi(lagna_lon)
+        _lagna_nak_idx, lagna_nak, lagna_pada, _lagna_nak_lord = lon_to_nakshatra(lagna_lon)
 
         natal_planets: list[PlanetPosition] = []
         rahu_pos: Optional[PlanetPosition] = None
@@ -350,25 +385,21 @@ def compute_ephemeris(
             lon = normalize_deg(float(result[0]))
             speed = float(result[3])
             retrograde = speed < 0.0
-            r_idx, r_name, r_sanskrit, _lord, deg_in_rashi = lon_to_rashi(lon)
-            n_idx, n_name, pada, n_lord = lon_to_nakshatra(lon)
+            r_idx, r_name, _r_sanskrit, _lord, deg_in_rashi = lon_to_rashi(lon)
+            _n_idx, n_name, pada, _n_lord = lon_to_nakshatra(lon)
             pos = PlanetPosition(
+                id=p_name.lower(),
                 name=p_name,
-                body_id=int(body_id),
-                lon=round(lon, 6),
-                deg_in_rashi=round(deg_in_rashi, 6),
-                deg_dms=format_dms(deg_in_rashi),
+                abbr=PLANET_ABBR[p_name],
+                longitude=round(lon, 4),
                 rashi_index=r_idx,
                 rashi=r_name,
-                rashi_sanskrit=r_sanskrit,
-                nakshatra_index=n_idx,
+                degree_in_sign=round(deg_in_rashi, 4),
                 nakshatra=n_name,
                 pada=pada,
-                nakshatra_lord=n_lord,
                 house=whole_sign_house(r_idx, lagna_rashi_idx),
-                speed=round(speed, 6),
                 retrograde=retrograde,
-                is_derived=False,
+                speed_deg_per_day=round(speed, 4),
             )
             natal_planets.append(pos)
             if p_name == "Rahu":
@@ -404,73 +435,54 @@ def compute_ephemeris(
                 }
             )
 
-    # Build Whole-Sign house occupancy map.
+    # Whole-Sign houses: House 1 cusp records exact Lagna longitude; Houses 2–12 sit at sign boundaries.
     houses: list[HouseInfo] = []
     for h_num in range(1, 13):
         r_idx = (lagna_rashi_idx + h_num - 1) % 12
-        r_name, r_sanskrit, r_lord = RASHIS[r_idx]
-        occupants = [p.name for p in natal_planets if p.house == h_num]
+        r_name, _r_sanskrit, _r_lord = RASHIS[r_idx]
+        cusp_lon = round(lagna_lon, 4) if h_num == 1 else float(r_idx * 30.0)
         houses.append(
             HouseInfo(
                 house=h_num,
                 rashi_index=r_idx,
                 rashi=r_name,
-                rashi_sanskrit=r_sanskrit,
-                lord=r_lord,
-                cusp_deg=float(r_idx * 30.0),
-                planets=occupants,
+                cusp_longitude=cusp_lon,
             )
         )
 
     lagna = LagnaInfo(
-        lon=round(lagna_lon, 6),
-        deg_in_rashi=round(lagna_deg_in_rashi, 6),
-        deg_dms=format_dms(lagna_deg_in_rashi),
+        longitude=round(lagna_lon, 4),
         rashi_index=lagna_rashi_idx,
         rashi=lagna_rashi,
-        rashi_sanskrit=lagna_sanskrit,
-        nakshatra_index=lagna_nak_idx,
         nakshatra=lagna_nak,
         pada=lagna_pada,
-        nakshatra_lord=lagna_nak_lord,
-        house_system=HOUSE_SYSTEM_NAME,
-        cusps_deg=cusps_deg,
+        degree_in_sign=round(lagna_deg_in_rashi, 4),
     )
 
     ayanamsa_info = AyanamsaInfo(
-        mode=ayanamsa_mode,
-        sid_mode_id=int(sid_mode_id),
-        value_deg=round(ayanamsa_val, 6),
-        value_dms=format_dms(ayanamsa_val),
-    )
-
-    time_info = TimeInfo(
-        local_iso=local_dt.isoformat(),
-        utc_iso=natal_utc.isoformat().replace("+00:00", "Z"),
-        timezone=tz_name,
-        utc_offset=format_utc_offset(offset_seconds),
-        utc_offset_seconds=offset_seconds,
-        is_dst=is_dst,
-        jd_ut=round(jd_ut, 8),
-        transit_at_utc=transit_utc.isoformat().replace("+00:00", "Z"),
-        transit_jd_ut=round(transit_jd_ut, 8),
+        id=ayanamsa_mode,
+        label=AYANAMSA_LABELS[ayanamsa_mode],
+        value_deg=round(ayanamsa_val, 5),
     )
 
     chart_key = compute_chart_key(
-        jd_ut=jd_ut,
+        date_str=date_str,
+        time_str=time_str,
         latitude=latitude,
         longitude=longitude,
         altitude=altitude,
+        timezone_name=tz_name,
         ayanamsa=ayanamsa_mode.value,
-        house_system=HOUSE_SYSTEM_NAME,
-        ephe_mode=effective_mode.value,
     )
 
     return EphemerisComputation(
         chart_key=chart_key,
         ephe_path=ephe_path,
         ephe_mode=effective_mode,
-        time=time_info,
+        ephe_version=get_ephe_version(effective_mode),
+        calculated_at=calculated_at,
+        utc_datetime=format_iso_ms(natal_utc),
+        julian_day_ut=round(jd_ut, 6),
         ayanamsa=ayanamsa_info,
         lagna=lagna,
         houses=houses,

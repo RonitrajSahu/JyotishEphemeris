@@ -7,6 +7,7 @@ import schemasPy from '../../app/schemas.py?raw';
 import requirementsTxt from '../../requirements.txt?raw';
 import testsPy from '../../tests/test_kundli.py?raw';
 import readmeMd from '../../README.md?raw';
+import opsManualMd from '../../OPERATIONS_MANUAL.md?raw';
 import envExample from '../../.env.example?raw';
 import type { AyanamsaMode, KundliRequest } from '../lib/ephemerisEngine';
 
@@ -122,12 +123,13 @@ export interface ServiceFile {
 export const SERVICE_FILES: ServiceFile[] = [
   { path: 'app/main.py', role: 'FastAPI routes, CORS (localhost:3000), error boundaries', language: 'python', content: mainPy },
   { path: 'app/ephemeris.py', role: 'Thread-safe Swiss Ephemeris engine, SWE_LOCK, chart_key', language: 'python', content: ephemerisPy },
-  { path: 'app/dasha.py', role: 'Vimshottari Mahadasha & Antardasha balance calculator', language: 'python', content: dashaPy },
-  { path: 'app/transits.py', role: 'Gochar transits, Vedic Drishti, transit_factors scorer', language: 'python', content: transitsPy },
+  { path: 'app/dasha.py', role: 'Vimshottari Mahadasha & Antardasha window calculator', language: 'python', content: dashaPy },
+  { path: 'app/transits.py', role: 'Gochar transit notes relative to Lagna and Moon', language: 'python', content: transitsPy },
   { path: 'app/geocoding.py', role: 'Open-Meteo lookup for lat, lon, elevation & timezone', language: 'python', content: geocodingPy },
   { path: 'app/schemas.py', role: 'Strict Pydantic v2 request/response contracts', language: 'python', content: schemasPy },
-  { path: 'tests/test_kundli.py', role: 'Pytest fixtures for IST/DST, retrograde & Ketu opposition', language: 'python', content: testsPy },
+  { path: 'tests/test_kundli.py', role: 'Pytest fixtures for IST/DST, contract shape & Ketu', language: 'python', content: testsPy },
   { path: 'requirements.txt', role: 'Python package dependencies (incl. tzdata)', language: 'text', content: requirementsTxt },
   { path: '.env.example', role: 'SWE_EPHE_PATH, CORS origin & port variables', language: 'dotenv', content: envExample },
-  { path: 'README.md', role: 'Quickstart, .se1 placement & AGPL-3.0 licensing notes', language: 'markdown', content: readmeMd },
+  { path: 'README.md', role: 'Full repository & component documentation', language: 'markdown', content: readmeMd },
+  { path: 'OPERATIONS_MANUAL.md', role: 'Local & remote run, deploy, monitor & troubleshoot manual', language: 'markdown', content: opsManualMd },
 ];
